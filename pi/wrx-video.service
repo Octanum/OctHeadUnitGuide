@@ -1,0 +1,14 @@
+[Unit]
+Description=WRX screen to USB camera (virtual camera -> uvcsink)
+After=wrx-gadget.service
+Requires=wrx-gadget.service
+
+[Service]
+# WRX_VIDEO_MODE=bulk|iso and overrides (see wrx-gadget.sh)
+EnvironmentFile=-/etc/default/wrx-usb
+ExecStart=/usr/local/sbin/wrx-video.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

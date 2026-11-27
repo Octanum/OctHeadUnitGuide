@@ -1,0 +1,13 @@
+[Unit]
+Description=WRX USB serial touchscreen
+After=wrx-gadget.service
+PartOf=wrx-gadget.service
+
+[Service]
+ExecStartPre=/sbin/modprobe uinput
+ExecStart=/usr/bin/python3 /usr/local/sbin/wrx-touch.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

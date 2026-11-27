@@ -1,0 +1,3 @@
+# The virtual screen camera: readable and writable by the video group
+# (wf-recorder runs as the display user, the USB camera feeder as root).
+KERNEL=="video40", SUBSYSTEM=="video4linux", GROUP="video", MODE="0660"

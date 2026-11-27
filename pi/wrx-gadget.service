@@ -1,0 +1,16 @@
+[Unit]
+Description=WRX USB device for the head unit (camera, 2 serial lines, stick)
+After=sys-kernel-config.mount systemd-modules-load.service
+Requires=sys-kernel-config.mount
+Wants=wrx-touch.service
+
+[Service]
+# WRX_VIDEO_MODE=bulk|iso and overrides (see wrx-gadget.sh)
+EnvironmentFile=-/etc/default/wrx-usb
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/wrx-gadget.sh up
+ExecStop=/usr/local/sbin/wrx-gadget.sh down
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=RAM filesystem for the WRX virtual stick
+
+[Mount]
+What=tmpfs
+Where=/run/wrxstick
+Type=tmpfs
+Options=mode=0700,size=320M,nosuid,nodev,noexec

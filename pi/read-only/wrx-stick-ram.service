@@ -1,0 +1,12 @@
+[Unit]
+Description=Copy the WRX virtual stick into RAM once per boot
+Requires=run-wrxstick.mount
+After=run-wrxstick.mount
+RequiresMountsFor=/srv/wrx/stick-256m.img
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/cp --sparse=always /srv/wrx/stick-256m.img /run/wrxstick/stick.img.new
+ExecStart=/usr/bin/chmod 0600 /run/wrxstick/stick.img.new
+ExecStart=/usr/bin/mv -T /run/wrxstick/stick.img.new /run/wrxstick/stick.img

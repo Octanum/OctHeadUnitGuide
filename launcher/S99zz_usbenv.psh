@@ -1,0 +1,52 @@
+#!/bin/sh
+# DRAFT, not yet tested or flashed.
+#
+# The one file added to the stock OS image, at /etc/rcS.d/S99zz_usbenv.psh.
+# Clarion's /etc/init.d/rc starts every "*.psh" script in the background and
+# never checks its exit status, so nothing here can delay or stop stock
+# startup.
+#
+# Job: look for a mounted USB stick that contains wrx-env/start.sh. If one
+# appears within the polling window, run that script with sh and stop.
+# Otherwise, exit and leave the unit fully stock.
+#
+# Only USB mass-storage devices (/dev/sd*) count. The unit's own storage
+# (/var, /media/map, RAM disks) is ignored, so a stray start.sh left there can
+# never run without a stick. The stock Usb service mounts sticks under /media
+# (the stock update library expects /media/sda1).
+#
+# Everything else (delays, what to launch, remounting the system read-only)
+# is decided by start.sh on the stick, so it can change without reflashing.
+
+TRIGGER="wrx-env/start.sh"   # path of the start script on the stick
+TRIES=120                    # look about once a second for about 2 minutes
+
+find_stick() {
+    # Print the first mount point that holds the trigger file.
+    # /proc/mounts lines look like: device mountpoint fstype options 0 0
+    while read device mountpoint rest; do
+        case "$device" in
+            /dev/sd*) ;;          # a USB stick (or other USB mass storage)
+            *) continue ;;        # anything else is the unit's own storage
+        esac
+        if [ -f "$mountpoint/$TRIGGER" ]; then
+            echo "$mountpoint"
+            return 0
+        fi
+    done < /proc/mounts
+    return 1
+}
+
+count=0
+while [ "$count" -lt "$TRIES" ]; do
+    stick=$(find_stick)
+    if [ -n "$stick" ]; then
+        # The stick is FAT32, so files on it cannot be marked executable.
+        # Run start.sh through sh and tell it where the stick is mounted.
+        exec sh "$stick/$TRIGGER" "$stick"
+    fi
+    count=$((count + 1))
+    sleep 1
+done
+
+exit 0

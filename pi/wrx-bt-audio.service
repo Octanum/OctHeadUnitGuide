@@ -1,0 +1,12 @@
+[Unit]
+Description=WRX Bluetooth audio: keep the car's AUX receiver connected (USB adapter)
+After=pipewire.service wireplumber.service
+
+[Service]
+EnvironmentFile=%h/.config/wrx/bt-audio.env
+ExecStart=/bin/sh %h/.local/bin/wrx-bt-audio.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

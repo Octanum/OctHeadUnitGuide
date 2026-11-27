@@ -1,0 +1,11 @@
+# Invisible 800x480 screen for LIVI; captured into /dev/video40 and sent to
+# the head unit as a USB camera. Started by wrx-display.service with
+# WLR_BACKENDS=headless.
+output HEADLESS-1 resolution 800x480 position 0 0
+input "1:1:WRX_Touchscreen" map_to_output HEADLESS-1
+default_border none
+default_floating_border none
+for_window [app_id="dev.f-io.livi"] fullscreen enable
+
+exec ~/LIVI/LIVI.AppImage
+exec ~/.local/bin/wrx-capture.sh
