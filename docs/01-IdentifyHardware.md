@@ -14,7 +14,7 @@ Read the replacement warning in the [README](../README.md) and [Recovery](Recove
 | Software | Started at 210, reached 215 with the full region-targeted stock payload, then installed launcher build 216 |
 | Companion | Raspberry Pi 4; Raspberry Pi OS Lite 64-bit; tested kernel `6.18.60+rpt-rpi-v8` |
 | Pi to Clarion | PiKVM USB-C power/data splitter; Clarion on the data side; regulated 5 V / 3 A supply on the power side |
-| Tested audio | Dedicated Pi Bluetooth adapter to UGREEN CM309 into the Clarion AUX; LifeCam VX-800 microphone |
+| Tested audio | USB-C to 3.5 mm sound card (Anker A8195) and a plain AUX cord into the Clarion AUX; LifeCam VX-800 microphone. Earlier build: Bluetooth receiver (UGREEN CM309) through a dedicated USB Bluetooth adapter |
 
 ## Steps
 

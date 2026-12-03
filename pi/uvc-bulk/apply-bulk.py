@@ -48,7 +48,8 @@ patch("uvc.h", [
     ("\t__u32 max_payload_size;",
      "\t__u32 max_payload_size;\n"
      "\tbool bulk_zlp;\t\t/* WRX bulk mode: ZLP after a full payload */\n"
-     "\tbool bulk_min_header;\t/* WRX bulk mode: 2-byte payload headers */"),
+     "\tbool bulk_min_header;\t/* WRX bulk mode: 2-byte payload headers */\n"
+     "\tbool bulk_zero_fill;\t/* WRX bulk mode: empty packets between frames */"),
     ("\tunsigned int event_setup_out : 1;",
      "\tunsigned int event_setup_out : 1;\n"
      "\tunsigned int bulk_commit : 1;\t/* WRX bulk mode: commit data pending */"),
@@ -69,6 +70,15 @@ patch("uvc_video.c", [
     ("\treq->zero = video->payload_size == video->max_payload_size;",
      "\treq->zero = video->bulk_zlp &&\n"
      "\t\t    video->payload_size == video->max_payload_size;"),
+    # The stock hw_submit loop keeps the endpoint fed with zero-length requests
+    # when no video data is ready (made for isochronous). On a bulk endpoint
+    # that is a busy loop: UVCG ran at ~97% of a core while the head unit was
+    # in VIDEO (2026-12-02). Skipped unless bulk_zero_fill=1.
+    ("\t\t\tif (list_empty(&video->req_free) ||\n"
+     "\t\t\t    (atomic_read(&video->queued) > UVCG_REQ_MAX_ZERO_COUNT)) {",
+     "\t\t\tif ((is_bulk && !video->bulk_zero_fill) ||\n"
+     "\t\t\t    list_empty(&video->req_free) ||\n"
+     "\t\t\t    (atomic_read(&video->queued) > UVCG_REQ_MAX_ZERO_COUNT)) {"),
 ])
 
 # configfs accepts payload sizes up to 64 KiB (bulk); bind still clamps the
@@ -88,6 +98,9 @@ patch("f_uvc.c", [
      "static bool bulk_zlp;\n"
      "module_param(bulk_zlp, bool, 0444);\n"
      "MODULE_PARM_DESC(bulk_zlp, \"Bulk mode: zero-length packet after a full payload\");\n"
+     "static bool bulk_zero_fill;\n"
+     "module_param(bulk_zero_fill, bool, 0444);\n"
+     "MODULE_PARM_DESC(bulk_zero_fill, \"Bulk mode: empty packets between frames (stock behaviour; busy loop)\");\n"
      "static bool bulk_min_header = true;\n"
      "module_param(bulk_min_header, bool, 0444);\n"
      "MODULE_PARM_DESC(bulk_min_header, \"Bulk mode: 2-byte payload headers, no PTS/SCR\");\n"
@@ -247,6 +260,7 @@ patch("f_uvc.c", [
      "\t\tuvc->video.max_payload_size = opts->streaming_maxpacket;\n"
      "\t\tuvc->video.bulk_zlp = bulk_zlp;\n"
      "\t\tuvc->video.bulk_min_header = bulk_min_header;\n"
+     "\t\tuvc->video.bulk_zero_fill = bulk_zero_fill;\n"
      "\t\tuvc_streaming_intf_alt0.bNumEndpoints = 1;\n"
      "\t\tuvc_fs_streaming_ep.bmAttributes = USB_ENDPOINT_XFER_BULK;\n"
      "\t\tuvc_fs_streaming_ep.wMaxPacketSize = cpu_to_le16(64);\n"

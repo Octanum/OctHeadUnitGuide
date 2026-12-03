@@ -423,12 +423,12 @@ static void text_centered(const char *s, int cx, int cy, int scale, colour c)
 struct input_event_32 { long sec, usec; unsigned short type, code; int value; };
 /* REDRAW: not a button; asks the screen to draw again (for a screenshot). */
 /* HOMEKEY: panel HOME pressed (holding it is handled by wrx-mode.sh). */
-enum { NONE, NEXT, PREV, UP, DOWN, SELECT, BACK, TAP, REDRAW, HOMEKEY };
+/* MUTEKEY: the volume knob pushed in (code 116, "power"): toggles mute. */
+enum { NONE, NEXT, PREV, UP, DOWN, SELECT, BACK, TAP, REDRAW, HOMEKEY, MUTEKEY };
 static int keys_fd = -1, touch_fd = -1;
 static int touch_x, touch_y, touch_down;   /* last known touch position */
 static int last_key;                         /* code of the last key press */
 static int press_count;                      /* key presses so far */
-static int vol_held;                         /* wheel volume held: 1 up, -1 down, 0 none */
 
 /* Reads pending input; returns one action (or NONE). A tap is reported when
  * the finger lifts, at the last position seen. */
@@ -443,9 +443,7 @@ static int read_input_with_touch(void (*on_touch_frame)(void *), void *context)
             press_count++;
             return NONE;
         }
-        if ((ev.code == 115 || ev.code == 114) && ev.value == 0) vol_held = 0;   /* released */
-        if (ev.value != 1) continue;              /* presses only */
-        if (ev.code == 115 || ev.code == 114) vol_held = ev.code == 115 ? 1 : -1;
+        if (ev.value != 1) continue;              /* presses only: a held button is one tap */
         last_key = ev.code;
         press_count++;
         switch (ev.code) {
@@ -453,6 +451,7 @@ static int read_input_with_touch(void (*on_touch_frame)(void *), void *context)
             case 108: case 436: return PREV;
             case 113: return SELECT;
             case 102: return HOMEKEY;
+            case 116: return MUTEKEY;
             case 115: return UP;
             case 114: return DOWN;
             case 43:  return BACK;
@@ -946,31 +945,19 @@ static int run_list(const char *path, int selected)
     }
 }
 
-/* Wheel volume (home and Now Playing): the car stops reacting to the wheel
- * volume buttons once the stock UI is gone, so WRX mode passes them on.
- * WRXUI_VOLUME_CMD is a script taking "up" or "down"; it runs in the
- * background so the screen never waits on D-Bus. */
-static void volume_step(int up)
+/* Mute (home, Now Playing and VIDEO): the volume knob's push (MUTEKEY) toggles
+ * it. The car stops reacting to the knob's push once the stock UI is gone, so
+ * WRX mode handles it. WRXUI_VOLUME_CMD is a script taking "mute"; it runs in the background so the screen never waits on
+ * D-Bus. There is no wheel volume any more (2026-12-03): the volume knob
+ * works by itself in every screen, and sending the car held-button volume
+ * messages could overshoot or run away when the head unit lagged. */
+static void volume_command(const char *what)
 {
     const char *cmd = getenv("WRXUI_VOLUME_CMD");
     if (!cmd || !*cmd) return;
     char line[300];
-    snprintf(line, sizeof line, "sh %s %s >/dev/null 2>&1 &", cmd, up ? "up" : "down");
+    snprintf(line, sizeof line, "sh %s %s >/dev/null 2>&1 &", cmd, what);
     if (system(line) != 0) { /* nothing more to do */ }
-}
-
-/* Holding wheel volume repeats the step: after 0.4 s, every 0.2 s. Capped
- * at 5 s (about 23 steps), so a lost release event can't run the volume
- * away. Called from the screens' loops after each wait_input(). */
-static void volume_repeat(int action)
-{
-    static double held_since, last_step;
-    if (action == UP || action == DOWN) { held_since = last_step = now(); return; }
-    if (!vol_held) return;
-    double t = now();
-    if (t - held_since < 0.4 || t - held_since > 5.0 || t - last_step < 0.2) return;
-    last_step = t;
-    volume_step(vol_held > 0);
 }
 
 /* ---- music status, as written by wrxmusic (STATE, TITLE, POS, LEN, TRACK). */
@@ -1094,7 +1081,6 @@ static int run_nowplaying(const char *status, const char *fifo)
         }
         if (dirty) { draw_nowplaying(&m, playing); present(); dirty = 0; }
         int a = wait_input();
-        volume_repeat(a);
         const char *cmd = NULL;
         if (a == REDRAW) dirty = 1;
         else if (a == BACK) return 2;
@@ -1102,7 +1088,7 @@ static int run_nowplaying(const char *status, const char *fifo)
         else if (a == NEXT) cmd = "next";
         else if (a == PREV) cmd = "prev";
         else if (a == SELECT) cmd = "toggle";
-        else if (a == UP || a == DOWN) volume_step(a == UP);
+        else if (a == MUTEKEY) volume_command("mute");
         else if (a == TAP) {
             int b = touch_x < MARGIN ? 0 : (touch_x - MARGIN) / (bar_w() + GAP);
             if (b > 2) b = 2;
@@ -1308,15 +1294,13 @@ static int run_home(const char *path, const char *phone_path)
         int a = wait_input();
         if (a == REDRAW) dirty = 1;
         /* Steering wheel: left/right move the highlight along the buttons,
-         * OK (also the mute button) opens it, volume up/down change the
-         * car volume. */
+         * OK (also the mute button) opens it. The volume knob's push mutes. */
         else if (a == SELECT) { printf("%d\n", home_sel); return 0; }
         else if (a == NEXT || a == PREV) {
             home_sel = (home_sel + (a == NEXT ? 1 : HOME_BUTTONS - 1)) % HOME_BUTTONS;
             dirty = 1;
         }
-        else if (a == UP || a == DOWN) volume_step(a == UP);
-        volume_repeat(a);
+        else if (a == MUTEKEY) volume_command("mute");
         if (a == TAP) {
             int hit = home_button_hit();
             if (hit >= 0) { home_sel = hit; printf("%d\n", hit); return 0; }
@@ -1597,10 +1581,18 @@ static int run_video(void)
     double started = now();
     for (;;) {
         int a = touch.fd < 0 ? read_input() : read_input_with_touch(video_touch_frame, &touch);
-        if (a == BACK || a == SELECT || (a == TAP && touch.fd < 0)) break;
-        /* (Wheel volume and track buttons in VIDEO were tried on 2026-11-26
-         * and removed: volume overshot when held, track keys didn't reach
-         * Android Auto. wrx-touch's WRX-KEY handling stays, unused.) */
+        if (a == BACK || (a == TAP && touch.fd < 0)) break;
+        /* Buttons in VIDEO: the volume knob's push toggles mute; the wheel's
+         * mute/OK button does nothing here (it no longer leaves VIDEO, BACK
+         * does). Previous/next track go to the Pi, which presses LIVI's
+         * next/previous key (wrx-touch, WRX-KEY). Track keys were removed on
+         * 2026-11-26 (they didn't get through) and are back since 2026-12-03.
+         * Wheel volume is gone: the volume knob does it. */
+        if (a == MUTEKEY) volume_command("mute");
+        else if ((a == NEXT || a == PREV) && touch.fd >= 0) {
+            const char *key = a == NEXT ? "\nWRX-KEY NEXT\n" : "\nWRX-KEY PREV\n";
+            if (write(touch.fd, key, strlen(key)) < 0) { /* the Pi may not be listening */ }
+        }
         if (touch.fd >= 0) video_touch_frame(&touch);   /* keep a held touch alive */
         const unsigned char *frame = cap_frame(&cap, 100);
         if (!frame) {

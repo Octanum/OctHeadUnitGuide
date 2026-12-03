@@ -19,7 +19,7 @@ Confirm the target in [step 01](01-IdentifyHardware.md). Configure the Pi while 
 5. Install the Pi's service files per the table below. Put `WRX_VIDEO_MODE=bulk` and `WRX_UVC_MAX_PACKET=65536` in `/etc/default/wrx-usb`. Bulk video defaults to 800×480 YUYV at 15 fps. Preserve the camera, serial, data, storage function order in the gadget script.
 6. Create a **256 MiB image with an MBR and one FAT32 partition labelled `WRX`**. Put `wrx-env/` at the partition root with `start.sh`, `wrx-mode.sh`, `link.sh`, the compiled `bin/`, and a `games/` directory. Fonts and game assets are optional and separately sourced. Use `/srv/wrx/stick-256m.img` as the image on the Pi and set `STICK_IMAGE=/srv/wrx/stick-256m.img` during bench testing. The developer shell is opt-in in the public draft. Keep the `enable-dev-link` marker absent for normal use.
 7. Bench test USB enumeration, mounting, and video capture on a second Linux host. Unmount the virtual stick on the host and detach it before editing the image from the Pi.
-8. For the tested audio design, pair a Bluetooth AUX receiver to the dedicated Pi Bluetooth adapter. If enabling `wrx-bt-audio.service`, configure the receiver and adapter locally via `~/.config/wrx/bt-audio.env` using [the example](../pi/bt-audio.example.env). Leave that local file out of Git.
+8. For the tested audio design, plug the USB sound card into the Pi and a plain AUX cord from it into the car's AUX input. It becomes the default output by itself when it is the only USB sound card; install `51-wrx-wired-audio.conf` so it starts at full volume. The Pi's built-in Bluetooth stays for the phone. For the older Bluetooth design, pair a Bluetooth AUX receiver to a dedicated USB Bluetooth adapter; if enabling `wrx-bt-audio.service`, configure the receiver and adapter locally via `~/.config/wrx/bt-audio.env` using [the example](../pi/bt-audio.example.env). Leave that local file out of Git.
 
 | Source under `pi/` | Destination on Pi |
 | --- | --- |
@@ -30,7 +30,8 @@ Confirm the target in [step 01](01-IdentifyHardware.md). Configure the Pi while 
 | `sway-headless` | `~/.config/sway/headless` |
 | `wrx-capture.sh`, `wrx-bt-audio.sh` | `~/.local/bin/` |
 | `wrx-display.service`, `wrx-bt-audio.service` | `~/.config/systemd/user/` |
-| `50-wrx-bluez-headless.conf` | `~/.config/wireplumber/wireplumber.conf.d/` |
+| `50-wrx-bluez-headless.conf`, `51-wrx-wired-audio.conf` | `~/.config/wireplumber/wireplumber.conf.d/` |
+| `60-wrx-echo-cancel.conf` | `~/.config/pipewire/pipewire.conf.d/` |
 
 Arrange for `v4l2loopback` to load at boot. Reload systemd in both scopes and enable the selected system and user services. Pair the phone and configure network credentials locally before enabling a read-only root.
 

@@ -89,12 +89,33 @@ bulk prototype on the Pi was clean at once.
 - 10 fps was tried, to free head-unit CPU. It looked less fluid and didn't
   fix anything it was meant to fix.
 
-## Audio: Bluetooth to the AUX input
+## Audio: a USB sound card into the AUX input
 
-**Chosen:** the Pi plays Android Auto's sound to a small Bluetooth receiver
-(UGREEN CM309) plugged into the car's AUX input. It goes through a
-**dedicated USB Bluetooth adapter** on the Pi, not the built-in one. WRX mode
-keeps the car on AUX.
+**Chosen (since 2026-12-02):** the Pi plays Android Auto's sound to a USB
+sound card (an Anker USB-C to 3.5 mm adapter) and a plain AUX cord into the
+car's AUX input. WRX mode keeps the car on AUX. The Pi's built-in Bluetooth
+is only for the phone.
+
+- **Volume:** the card starts at 40% by default in PipeWire, which sounded far
+  too quiet. `pi/51-wrx-wired-audio.conf` sets
+  `device.routes.default-sink-volume = 1.0`, so a new sound card starts at
+  100%. Control loudness with the car's volume knob.
+- **Default output:** the card is the only USB sink, so it becomes the default
+  by itself. Don't install extra sinks that outrank it.
+- **Not every adapter has a mic input.** One unit of the same adapter model had
+  a microphone input and another had playback only. Check with `lsusb` and
+  `wpctl status` before relying on it.
+
+**Why it replaced Bluetooth to AUX:** the earlier design used a UGREEN CM309
+Bluetooth receiver through a dedicated USB Bluetooth adapter. It worked, but:
+
+- a second Bluetooth adapter can swap the adapter numbers (`hci0`/`hci1`) at
+  boot, and LIVI's `btAdapter` setting is by number, so wireless Android Auto
+  stopped connecting until the number was fixed;
+- the audio path had one more device that could drop or crackle;
+- a wired card needs no pairing, no reconnect handling and no keeper service.
+
+The Bluetooth route is still in the repository (`wrx-bt-audio.*`), not enabled.
 
 **Alternatives tried:**
 
@@ -117,28 +138,35 @@ keeps the car on AUX.
    audio on a CPU that's already near its limit in VIDEO, through stock
    software that showed signs of strain.
 
-**Why AUX is a good end point:**
+**Why AUX is a good end point:** the Clarion's CPU never touches the audio.
+A wired USB sound card can pick up engine whine through a ground loop. Watch
+for it, and fix it with a ground-loop isolator. (A Bluetooth receiver
+powered from the car and wired to AUX can have the same problem.)
 
-- The Clarion's CPU never touches the audio.
-- Bluetooth has no wire between the Pi and the car's audio, so no ground
-  loop.
-- A wired USB sound card into AUX is a workable fallback. Watch for engine
-  whine, and fix it with a ground-loop isolator.
+## Microphone: a USB webcam mic with echo cancellation on the mic only
 
-## Microphone: a USB webcam mic, no echo cancellation
+**Chosen:** the webcam's microphone goes through a PipeWire WebRTC echo
+canceller (`pi/60-wrx-echo-cancel.conf`, noise suppression and automatic gain
+on) to LIVI's calls and Assistant.
 
-**Chosen:** the webcam's microphone goes straight to LIVI (Android Auto's
-calls and Assistant).
+**Monitor mode, not normal mode:** the canceller needs to know what is being
+played. The module can sit in the playback path (normal mode, with a virtual
+sink feeding the sound card) or listen to a copy (`monitor.mode = true`,
+using the sound card's monitor as the reference).
 
-**Why no echo cancellation:** PipeWire's WebRTC echo canceller has to
-combine the mic (one USB device and clock) with the speaker reference (the
-Bluetooth receiver, another clock). It dropped out constantly:
+- **Normal mode** glitched the music: about 98 underruns in a few minutes on
+  the canceller's playback leg, even with both devices on USB clocks. Part of
+  that may have been the Pi's CPU being pinned at the time (see "The Pi's
+  USB thread spun at 97%" in the Lessons page), so it could deserve another
+  try.
+- **Monitor mode** leaves the music untouched. If the canceller struggles,
+  only the mic (what the caller hears) suffers. This is the tested setting.
+- The delay between playback and the echo reaching the mic (sound card, cord,
+  amp, speakers, cabin) is unknown in both modes; the canceller has to find
+  it. Normal mode doesn't know it better.
 
-- music played through it crackled;
-- the mic failed.
-
-Without it, a test call was fine. A canceller that handles two clocks, or a
-mic on the same clock as the output, would be needed to bring it back.
+A call test with the canceller on in monitor mode gave no complaints, but no
+measurement of echo was made.
 
 ## Touch: messages on a serial line
 
@@ -158,9 +186,23 @@ reverse direction, alongside it, that caused the USB-audio trouble above.
   - the MP3 player and MUSIC menu;
   - the phone signal/battery corner and the Bluetooth internet loop. The
     phone no longer connects to the car itself.
-- **Wheel buttons inside VIDEO were tried and removed.** Holding volume
-  overshot, and next/previous didn't reach Android Auto. Wheel OK or Back
-  leaves VIDEO.
+- **Buttons in VIDEO (since 2026-12-03):**
+  - Wheel previous/next track change the Android Auto track. The head unit
+    writes `WRX-KEY NEXT` or `WRX-KEY PREV` to the data serial line, and
+    `wrx-touch` presses LIVI's next/previous keys. They were removed on
+    2026-11-26 (they didn't get through); the Pi side tested fine from the
+    head unit's shell, and they work now.
+  - **Wheel volume is removed everywhere in WRX mode.** The volume knob works
+    by itself on every screen, and the wheel version had two problems: the
+    car repeats a "held" volume key until a release message arrives, so a
+    late release on the busy head unit overshot (a lost release once ran the
+    volume from 8 to 40), and in VIDEO one press moved the volume by 2
+    although the head unit sent one request.
+  - **Pushing the volume knob (key 116, "power") toggles mute** on the home
+    screen and in VIDEO, through `audio_set_mute_onoff`. The car itself does
+    nothing on a short push.
+  - The wheel's mute/OK button is Select in menus and does nothing in VIDEO.
+    Back leaves VIDEO.
 
 ## The clock: an offset, never the Clarion's real clock
 
@@ -204,7 +246,7 @@ with read-only mode switched off, then switched back on.
 
 - **Raspberry Pi 4 (2 GB).** A Pi Zero 2 W was considered and rejected:
   - one USB port, needed for the gadget, leaving none for the Wi-Fi adapter,
-    Bluetooth adapter or mic;
+    sound card or mic;
   - 2.4 GHz-only Wi-Fi, while wireless Android Auto needs 5 GHz;
   - 512 MB RAM.
 - **A separate 5 GHz USB Wi-Fi adapter** for the wireless Android Auto

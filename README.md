@@ -17,7 +17,7 @@
 
 Read [Troubleshooting and recovery](docs/Recovery.md) before preparing to flash.
 
-This independent guide documents wireless Android Auto on a factory Clarion display. The originating build used a Canadian 2017 WRX, Clarion `PF3695AB` / `CV752CL`, Subaru part `86201VA750`, and a Raspberry Pi 4. It displayed 800×480 raw video at about 13 fps, supported touch, and used Bluetooth-to-AUX audio. This public draft uses the tested design. Its sanitized source and setup instructions still need independent verification.
+This independent guide documents wireless Android Auto on a factory Clarion display. The originating build used a Canadian 2017 WRX, Clarion `PF3695AB` / `CV752CL`, Subaru part `86201VA750`, and a Raspberry Pi 4. It displayed 800×480 raw video at about 13 fps, supported touch, and used wired audio (a USB sound card into the AUX input). This public draft uses the tested design. Its sanitized source and setup instructions still need independent verification.
 
 <p align="center">
   <img src="docs/images/clarion-doom.jpg" width="640" alt="The factory Clarion display in the WRX dashboard running Doom from WRX mode">
@@ -29,8 +29,8 @@ This independent guide documents wireless Android Auto on a factory Clarion disp
 Honestly, this was mostly an interesting project. It works, but it isn't
 polished:
 - the video is about 13 fps;
-- some steering-wheel controls don't work in Android Auto;
-- calls have no echo cancellation;
+- in VIDEO only the track buttons and the volume knob's mute push work; wheel volume was removed;
+- call echo cancellation is basic (the mic only; see the design notes);
 - the firmware step carries real risk.
 
 The same money could just as easily go to replacing the head unit, or to a
@@ -41,7 +41,7 @@ cost of your time, and against how well the setup holds up long-term:
   or a cheap Android Auto display is third-party hardware too, and quality
   varies a lot. Cheap displays in particular can struggle with heat and cold.
   This setup keeps the factory screen, but adds its own consumer parts: the
-  Pi, its SD card, USB adapters, a Bluetooth receiver, a splitter and cables.
+  Pi, its SD card, USB adapters, a USB sound card, a splitter and cables.
   None of them is made for a car, and any one failing takes the setup down.
   Nobody knows yet whether it outlasts a purpose-built aftermarket unit or a
   budget display, or does worse.

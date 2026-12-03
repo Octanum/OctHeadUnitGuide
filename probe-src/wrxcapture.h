@@ -7,8 +7,8 @@
  * sysfs driver is uvcvideo. The head unit's own video devices (TI capture and
  * output) must never be opened; doing so broke the backup camera.
  *
- * Format: YUYV (raw 4:2:2), so no JPEG decoding is needed on the head unit's
- * slow CPU. The MS2109 adapter offers 720x480 at 30 fps in YUYV.
+ * The MS2109 adapter offers 720x480 at 30 fps in YUYV.
+ * (YUYV only, as sent by the Pi's bulk camera too.)
  */
 #ifndef WRXCAPTURE_H
 #define WRXCAPTURE_H
@@ -28,10 +28,13 @@
 struct capture {
     int fd;
     int width, height;          /* as granted by the driver */
+    __u32 format;
+    size_t frame_length;
     void *map[CAP_BUFFERS];
     size_t length[CAP_BUFFERS];
     int count;
     int held;                   /* buffer index we hold, or -1 */
+    unsigned dropped_frames;
 };
 
 /* Finds a USB video device; writes its path to dev. Returns 0 on success. */
@@ -71,11 +74,12 @@ static void cap_close(struct capture *c)
     c->fd = -1;
 }
 
-/* Opens dev for YUYV capture near width x height and starts streaming.
+/* Opens dev for capture near width x height and starts streaming.
  * Returns 0 on success; on failure writes a reason to err. */
 static int cap_open(struct capture *c, const char *dev, int width, int height, int fps,
                     char *err, size_t errsize)
 {
+    const __u32 format = V4L2_PIX_FMT_YUYV;
     memset(c, 0, sizeof *c);
     c->held = -1;
     c->fd = open(dev, O_RDWR | O_NONBLOCK);
@@ -86,13 +90,19 @@ static int cap_open(struct capture *c, const char *dev, int width, int height, i
     fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     fmt.fmt.pix.width = width;
     fmt.fmt.pix.height = height;
-    fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
+    fmt.fmt.pix.pixelformat = format;
     fmt.fmt.pix.field = V4L2_FIELD_ANY;
-    if (ioctl(c->fd, VIDIOC_S_FMT, &fmt) < 0 || fmt.fmt.pix.pixelformat != V4L2_PIX_FMT_YUYV) {
-        snprintf(err, errsize, "YUYV format refused: %s", strerror(errno));
+    if (ioctl(c->fd, VIDIOC_S_FMT, &fmt) < 0) {
+        snprintf(err, errsize, "set video format: %s", strerror(errno));
         cap_close(c);
         return -1;
     }
+    if (fmt.fmt.pix.pixelformat != format) {
+        snprintf(err, errsize, "YUYV format refused");
+        cap_close(c);
+        return -1;
+    }
+    c->format = format;
     c->width = fmt.fmt.pix.width;
     c->height = fmt.fmt.pix.height;
 
@@ -142,11 +152,12 @@ static int cap_open(struct capture *c, const char *dev, int width, int height, i
     return 0;
 }
 
-/* Waits up to timeout_ms for a frame. Returns its YUYV bytes (valid until the
+/* Waits up to timeout_ms for a frame. Returns its bytes (valid until the
  * next call), or NULL if none arrived. The previous frame's buffer is handed
  * back to the driver first. */
 static const unsigned char *cap_frame(struct capture *c, int timeout_ms)
 {
+    c->frame_length = 0;
     if (c->held >= 0) {
         struct v4l2_buffer buf;
         memset(&buf, 0, sizeof buf);
@@ -163,7 +174,16 @@ static const unsigned char *cap_frame(struct capture *c, int timeout_ms)
     buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buf.memory = V4L2_MEMORY_MMAP;
     if (ioctl(c->fd, VIDIOC_DQBUF, &buf) < 0) return NULL;
+    if (buf.index >= (unsigned)c->count) return NULL;
     c->held = buf.index;
+    size_t frame_bytes = (size_t)c->width * c->height * 2;
+    if ((buf.flags & V4L2_BUF_FLAG_ERROR) || !buf.bytesused ||
+        buf.bytesused > c->length[buf.index] ||
+        (c->format == V4L2_PIX_FMT_YUYV && buf.bytesused != frame_bytes)) {
+        ++c->dropped_frames;   /* Return the buffer on the next call. Keep the last good image. */
+        return NULL;
+    }
+    c->frame_length = buf.bytesused;
     return c->map[buf.index];
 }
 

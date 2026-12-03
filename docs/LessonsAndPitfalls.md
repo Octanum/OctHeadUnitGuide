@@ -41,6 +41,23 @@ are misleading at first.
   `/proc/interrupts` on the Clarion over a few seconds, with VIDEO open and
   with VIDEO closed. `top` alone misleads; see "CPU blamed on the wrong
   process" below.
+- **The Pi's USB thread spun at 97% in VIDEO.** The kernel thread `UVCG`
+  (real-time priority) sat at about 97% of one core, system time was about
+  28%, and a Pi with no heatsink ran at 82-84 C with its soft temperature
+  limit active. With the feeder stopped, or the Clarion not in VIDEO, the Pi
+  was about 75% idle.
+  - Cause: the stock `uvcg_video_hw_submit` keeps the endpoint fed with
+    zero-length requests whenever no video data is ready (written for
+    isochronous). On a bulk endpoint, with a stream at 10-15 fps, that
+    becomes a busy loop.
+  - Fix: `pi/uvc-bulk/apply-bulk.py` skips it for bulk unless the module
+    parameter `bulk_zero_fill=1`. After it: `UVCG` out of the top threads,
+    system time about 3%, about 74% idle, 77 C and falling.
+  - How it was found: `top -H` (per-thread), then stopping the video feeder
+    to see the load disappear. Lowering the capture frame rate from 15 to 10
+    changed nothing.
+  - Possible side effect: the busy loop may have contributed to audio
+    glitches and to the Clarion's load. Not measured on the Clarion side.
 - **A rebuilt camera module doesn't take effect.** The gadget script only
   reloads `usb_f_uvc` when switching between bulk and isochronous mode.
   After installing a rebuilt module, stop the services, run
@@ -100,8 +117,9 @@ kernel.
   Clarion's USB host then got stuck retrying the outgoing message and
   stopped collecting incoming audio.
   - Single writes were fine; bursts like a held touch were not.
-  - Audio moved to Bluetooth to AUX. See
-    [Design decisions](DesignDecisions.md#audio-bluetooth-to-the-aux-input).
+  - Audio moved to Bluetooth to AUX, and later to a wired USB sound card
+    into AUX. See
+    [Design decisions](DesignDecisions.md#audio-a-usb-sound-card-into-the-aux-input).
 - **Diagnosing who stalled:** the Pi's `dwc2` controller shows in debugfs
   whether an IN endpoint still holds data the host never collected (bit 31
   of `DIEPCTL`).
@@ -121,6 +139,31 @@ kernel.
 - **The echo canceller crackled, and the mic failed.** It joined two
   devices with separate clocks (USB mic, Bluetooth speaker); its node error
   counters climbed constantly in `pw-top`. Without it, the audio is clean.
+  - Retried with a wired sound card: normal mode (the canceller in the
+    playback path) still glitched the music, about 98 underruns in a few
+    minutes. That test ran while the Pi's `UVCG` thread was spinning, so the
+    cause is not settled.
+  - Monitor mode (`monitor.mode = true`, the canceller only listens to a copy
+    of the output) left the music clean. It's the tested setting. Read the
+    error counters in `pw-top` (ERR column) to judge either mode.
+- **The wired card was far too quiet.** PipeWire starts a new sound card at
+  40% (about -24 dB). Set `device.routes.default-sink-volume = 1.0` in a
+  WirePlumber setting (`pi/51-wrx-wired-audio.conf`).
+- **LIVI stopped connecting after the USB Bluetooth adapter was added.** Two
+  adapters are numbered by registration order at boot, and LIVI's
+  `btAdapter` setting is a number (`hci0`), so the numbers can swap. Remove
+  the second adapter, or fix the number (stop LIVI first, it rewrites its
+  config on exit).
+- **A stale default output.** WirePlumber remembers the last default sink and
+  source in `~/.local/state/wireplumber/default-nodes`. After changing the
+  audio hardware, check `wpctl status`.
+- **Engine start can cut the Pi's power.** Cranking dipped the supply enough
+  to reboot the Pi once, and anything changed only in RAM (a read-only Pi)
+  was lost. Make settings you want to keep permanent in a writable boot.
+- **A USB microphone dropped off the bus.** About three minutes after boot
+  the LifeCam threw reset errors (error -71) and vanished from `lsusb`;
+  replugging did nothing, a Pi reboot brought it back. If it repeats, try a
+  powered hub, another port or another cable.
 - **Audio "dips" during testing.** Android ducks media for notification
   sounds. Dips that lined up with messages arriving on the phone were that,
   not the car.
@@ -173,6 +216,15 @@ kernel.
   Changing defaults with a global search-and-replace also changed the
   `set_setting` calls inside the toggles. Change defaults where `setting`
   reads them, not by global replace.
+- **The volume knob sends no key events,** and its push is key 116 ("power").
+  Nothing in the stock system reacts to a short push, so WRX mode uses it for
+  mute (`audio_set_mute_onoff`). Wheel volume goes through
+  `actr_general_method` code 10 and needs a release message (code 12); a late
+  or missing release lets the car repeat the step (8 to 40 once; in VIDEO one
+  press moved 2).
+- **The Clarion's shell is BusyBox 1.19.** `od` has no `-A` or `-t`; use
+  `od -v -x` and decode the 16-bit words (an input event is 16 bytes: time,
+  type, code, value).
 - **Never open the framebuffer, TI video devices or VPSS sysfs** on the
   Clarion from your tools. It breaks the reverse camera.
 - **Build against the Clarion's own glibc 2.11.** Some functions live in
@@ -183,9 +235,14 @@ kernel.
 
 - **Video:** about 13 fps on the Clarion, not the full 15, with occasional
   skipped frames. The Clarion's CPU is near its limit in VIDEO.
-- **Calls:** no echo cancellation, so the far end may hear some echo.
+- **Calls:** echo cancellation runs in monitor mode on the mic only; no
+  measurement of how much echo remains, so the far end may still hear some.
 - **Clock:** the WRX home screen applies an offset to the Clarion's clock. Adjust it by hand in SYSTEM. Automatic Pi clock sync remains unverified in the car and is absent from the public setup.
-- **Steering wheel:** no volume or track control inside VIDEO.
+- **Steering wheel:** inside VIDEO only previous/next track work. Wheel
+  volume was removed (use the volume knob); the knob's push mutes on the home
+  screen and in VIDEO only.
+- **Heat:** the Pi has no heatsink or fan and ran at about 77-82 C in VIDEO
+  even after the busy-loop fix. Add cooling before summer.
 - **Read-only Pi:** nothing changed while driving is kept. Use writable mode
   for pairings and settings.
 - **Recovery:** no cold-boot recovery for an unbootable Clarion.

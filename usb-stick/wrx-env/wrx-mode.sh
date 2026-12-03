@@ -346,16 +346,26 @@ reverse_camera() {
 
 # Closes the running wrxui screen (and Doom, which can't be paused), so ui()
 # can show the camera or redraw. The menu scripts keep running.
+#
+# Speed matters here: reverse waits on it. Each process's name is read from
+# /proc/PID/comm with the shell's own `read`, so the scan starts no programs.
+# (It used to start `tr` once per process to read the full command line,
+# which took seconds while VIDEO kept the CPU busy.) The command line is only
+# read for our own wrxui screens, and only for a theme change.
+# Names: wrxui runs as $UI (/tmp/wrxui.PID); Doom's run.sh runs a copy named
+# /tmp/doom.PID. The kernel keeps at most 15 characters of the name.
 close_screens() {    # close_screens all|text
+    ui_name=${UI##*/}
     for dir in /proc/[0-9]*; do
-        cmd=$(tr '\0' ' ' < "$dir/cmdline" 2>/dev/null)
-        case "$cmd" in
-            "$UI "*) ;;
-            *"/games/doom/"*) [ "$1" = all ] || continue ;;
+        read -r name 2>/dev/null < "$dir/comm" || continue
+        case "$name" in
+            "$ui_name") ;;
+            doom.*) [ "$1" = all ] || continue ;;
             *) continue ;;
         esac
         # For a theme change, only menus and text pages are redrawn.
         if [ "$1" = text ]; then
+            cmd=$(tr '\0' ' ' < "$dir/cmdline" 2>/dev/null)
             case "$cmd" in "$UI menu "*|"$UI text "*|"$UI home "*) ;; *) continue ;; esac
         fi
         kill "${dir#/proc/}" 2>/dev/null
@@ -367,19 +377,23 @@ wrx_menu_running() {
 }
 
 on_car_signal() {    # on_car_signal reverse|lights VALUE
-    detail "car signal: $1 $2"
+    # Reverse acts first and logs afterwards: each log line syncs to the
+    # stick, which shares the USB link with the video.
+    [ "$1" = reverse ] || detail "car signal: $1 $2"
     case "$1" in
         reverse)
             if [ "$2" = 1 ]; then
-                [ "$(setting AUTO_CAMERA on)" = on ] && wrx_menu_running || return
-                log "reverse: in"
-                touch "$REVERSE_FLAG"
-                close_screens all
+                if [ "$(setting AUTO_CAMERA on)" = on ] && wrx_menu_running; then
+                    touch "$REVERSE_FLAG"
+                    close_screens all
+                    log "reverse: in"
+                fi
             elif [ -f "$REVERSE_FLAG" ]; then
-                log "reverse: out"
                 rm -f "$REVERSE_FLAG"
                 close_screens all    # ends the camera screen
-            fi ;;
+                log "reverse: out"
+            fi
+            detail "car signal: $1 $2" ;;
         lights)
             old=$(theme_now)
             echo "$2" > "$LIGHTS_FILE"
@@ -1027,22 +1041,19 @@ volume_now() {
         grep -A1 "array of bytes" | tail -n 1 | awk '{ print $1 }')
     [ -n "$b" ] && printf '%d\n' "0x$b"
 }
-# Wheel volume buttons: the car ignores them once the stock UI is stopped,
-# so wrxui runs VOLUME_STEP up|down (home screen, Now Playing). It sends
-# AudioController.actr_general_method code 10 = change volume, [7 = current
-# volume, 1 up / 0 down], then code 12 = key released. Without the release
-# the volume keeps climbing, like a held button (seen 2026-11-22: 8 -> 40).
+# Mute: the car ignores the volume knob's push once the stock UI is stopped, so
+# wrxui runs VOLUME_STEP mute for it. It toggles audio_set_mute_onoff and remembers the state in
+# /tmp/wrx-muted. There is no wheel volume in WRX mode (2026-12-03): the volume
+# knob works by itself, and the held-button messages the wheel volume needed
+# could overshoot or run away when the head unit lagged (8 -> 40 on 2026-11-22).
 VOLUME_STEP=/tmp/wrx-volume-step.sh
 cat > "$VOLUME_STEP" <<'STEP'
 export DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/dbus_session_bus_addr 2>/dev/null)
-act() {
-    timeout -t 5 dbus-send --session --print-reply --dest=clarion.sgpf.ModeManager /clarion/sgpf/ModeManager         clarion.sgpf.ModeManager.AudioController.actr_general_method         uint32:$1 array:uint32:$2 array:string: int32:$$ int32:$$ uint32:0 > /dev/null 2>&1
+MUTED=/tmp/wrx-muted    # exists while we have the car muted
+mute_set() {
+    timeout -t 5 dbus-send --session --print-reply --dest=clarion.sgpf.AudioNetworkController         /clarion/sgpf/AudioNetworkController clarion.sgpf.AudioNetworkController.Audio.audio_set_mute_onoff         boolean:$1 > /dev/null 2>&1
 }
-case "$1" in
-    up)   act 10 7,1 ;;
-    down) act 10 7,0 ;;
-esac
-act 12 ""    # always release, even if the press failed
+if [ -f "$MUTED" ]; then rm -f "$MUTED"; mute_set false; else : > "$MUTED"; mute_set true; fi
 STEP
 
 volume_watcher() {
